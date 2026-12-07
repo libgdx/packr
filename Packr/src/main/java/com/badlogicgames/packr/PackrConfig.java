@@ -43,6 +43,7 @@ import java.util.List;
 	 public String mainClass;
 	 public List<String> vmArgs;
 	 public String minimizeJre;
+	 public List<String> addModules;
 	 public File cacheJre;
 	 public List<File> resources;
 	 public File outDir;
@@ -106,6 +107,8 @@ import java.util.List;
 				minimizeJre = commandLine.minimizeJre();
 		  }
 
+		  addModules = appendTo(addModules, commandLine.addModules());
+
 		  if (commandLine.cacheJre() != null) {
 				cacheJre = commandLine.cacheJre();
 		  }
@@ -154,6 +157,9 @@ import java.util.List;
 		 if (json.get("jrePath") != null) {
 			 	jrePath = json.get("jrePath").asString();
 		 }
+		  if (json.get("addModules") != null) {
+				addModules = toStringArray(json.get("addModules").asArray());
+		  }
 		  if (json.get("removelibs") != null) {
 				removePlatformLibs = toStringArray(json.get("removelibs").asArray());
 		  }
@@ -275,6 +281,23 @@ import java.util.List;
 
 		  Platform (String desc) {
 				this.desc = desc;
+		  }
+
+		  /**
+			* @return the platform of the computer running packr, or null if packr doesn't support it
+			*/
+		  static Platform current () {
+				String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+				if (osName.startsWith("windows")) {
+					 return Windows64;
+				}
+				if (osName.startsWith("mac")) {
+					 return MacOS;
+				}
+				if (osName.startsWith("linux")) {
+					 return Linux64;
+				}
+				return null;
 		  }
 
 		  static Platform byDesc (String desc) throws IOException {

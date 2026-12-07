@@ -12,6 +12,9 @@
      It's left out if `vmArgs` already contains an `--enable-native-access` option.
 5. The `jniVersion` configuration value now also accepts 9, 10, 19, 20, 21 and 24.
 6. Java 21 and 25 bundles are now part of the automated tests.
+7. `minimizejre` with `soft` or `hard` now creates the JRE with jlink for Java 9+ JDKs, with the modules jdeps finds in the classpath.
+   Before, these profiles only removed files from Java 8 layouts and had little effect on newer JDKs. Java 8 and custom profile files work as before.
+8. Added the `addModules` option for modules jdeps can't detect.
 
 # Release 4.0.0
 

@@ -419,6 +419,13 @@ downloadJvmTasks.forEach { downloadTaskProvider ->
       return@forEach
    }
 
+   // Also pass the full JDK for the newest versions, so PackrAllTestApp can test minimizing it with jlink in Packr
+   if (getJvmVersion(jvmArchiveFilePath.fileName.toString()) >= JavaVersion.VERSION_21) {
+      artifacts.add(jdksAndCurrentPlatformJlinkedJres.name, jvmArchiveFilePath.toFile()) {
+         builtBy(downloadTaskProvider.get())
+      }
+   }
+
    val extractTask = tasks.register<Copy>("extract${downloadTaskProvider.name.replaceFirstChar { it.uppercase() }}") {
       dependsOn(downloadTaskProvider)
       if (jvmArchiveFilePath.fileName.toString().lowercase().contains(".tar")) {

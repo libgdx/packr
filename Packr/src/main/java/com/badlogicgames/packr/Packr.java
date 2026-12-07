@@ -422,15 +422,20 @@ public class Packr {
              throw new IOException("Couldn't find JRE in JDK, see '" + tmp.getAbsolutePath() + "'");
           }
 
-          PackrFileUtils.copyDirectory(jre, new File(jreStoragePath, jrePath));
+          // Java 9+ JDKs are minimized with jlink while copying them, everything else is copied and then minimized
+          boolean createdJreWithJlink = PackrJlink.createJre(config, jre.toPath(), new File(jreStoragePath, jrePath).toPath());
+          if (!createdJreWithJlink) {
+             PackrFileUtils.copyDirectory(jre, new File(jreStoragePath, jrePath));
+          }
           PackrFileUtils.deleteDirectory(tmp);
 
           if (fetchFromRemote) {
              Files.deleteIfExists(jdkFile.toPath());
           }
 
-          // run minimize
-          PackrReduce.minimizeJre(jreStoragePath, config);
+          if (!createdJreWithJlink) {
+             PackrReduce.minimizeJre(jreStoragePath, config);
+          }
        }
 
        if (extractToCache) {

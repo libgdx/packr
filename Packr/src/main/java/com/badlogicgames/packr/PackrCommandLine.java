@@ -52,7 +52,11 @@ public interface PackrCommandLine {
 
 	 @Option(description = "arguments passed to the JVM, e.g. Xmx1G, without dashes", longName = "vmargs", defaultToNull = true) List<String> vmArgs ();
 
-	 @Option(description = "minimize JRE by removing folders and files specified in config file",
+	 @Option(description = "modules to add when minimizing a Java 9+ JDK with jlink, in addition to the ones found with jdeps, e.g. java.sql",
+		 longName = "addModules",
+		 defaultToNull = true) List<String> addModules ();
+
+	 @Option(description = "minimize JRE: 'soft' or 'hard' run jlink on Java 9+ JDKs, or remove files on Java 8. Can also be a custom file removal config file",
 		 longName = "minimizejre",
 		 defaultToNull = true) String minimizeJre ();
 

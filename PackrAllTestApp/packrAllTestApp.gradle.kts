@@ -237,6 +237,13 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
             if (javaMajorVersion >= 11 && !outputAsString.contains("Detected Java major version $javaMajorVersion ")) {
                throw GradleException("Packr launcher in $packrOutputDirectory didn't detect Java version $javaMajorVersion")
             }
+            if (minimizeJreProfile(path) != null) {
+               val bundledJrePath = packrOutputDirectory.resolve(if (isFamily(FAMILY_MAC)) "Contents/Resources" else ".").resolve("jre/123456Ä")
+               val releaseFileContent = Files.readString(bundledJrePath.resolve("release"))
+               if (Files.exists(bundledJrePath.resolve("jmods")) || releaseFileContent.contains("jdk.compiler") || !releaseFileContent.contains("java.desktop")) {
+                  throw GradleException("Packr didn't minimize the JDK in $bundledJrePath with jlink, its release file is:\n$releaseFileContent")
+               }
+            }
             if (errorAsString.contains("A restricted method in java.lang.System has been called")) {
                throw GradleException("Packr bundle in $packrOutputDirectory printed a native access warning, --enable-native-access wasn't applied")
             }
@@ -258,6 +265,18 @@ tasks.named("check") {
  */
 fun getJavaMajorVersion(jvmArchivePath: Path): Int =
    Regex("openjdk(\\d+)u", RegexOption.IGNORE_CASE).find(jvmArchivePath.fileName.toString())?.groupValues?.get(1)?.toInt() ?: 0
+
+/**
+ * Full JDKs for Java 21+ are minimized by Packr with jlink, testing both profiles. Returns null for archives that shouldn't be minimized.
+ */
+fun minimizeJreProfile(jvmArchivePath: Path): String? {
+   val javaMajorVersion = getJavaMajorVersion(jvmArchivePath)
+   return when {
+      !jvmArchivePath.fileName.toString().contains("-jdk_") || javaMajorVersion < 21 -> null
+      javaMajorVersion == 21 -> "soft"
+      else -> "hard"
+   }
+}
 
 /**
  * Bundles for the newest Java versions are tested with ZGC so that the launcher's version specific ZGC options get exercised.
@@ -346,6 +365,10 @@ fun createPackrContent(jdkPath: Path, osFamily: String, destination: Path) {
       args("Djava.awt.headless=true")
       args("--vmargs")
       args("XstartOnFirstThread")
+      minimizeJreProfile(jdkPath)?.let { profile ->
+         args("--minimizejre")
+         args(profile)
+      }
       if (isUsingZgc(getJavaMajorVersion(jdkPath))) {
          args("--useZgcIfSupportedOs")
          args("--vmargs")
