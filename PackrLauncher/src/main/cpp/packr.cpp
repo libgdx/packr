@@ -18,6 +18,8 @@
 #include "dropt.h"
 #include "sajson.h"
 
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -202,6 +204,76 @@ static sajson::document readConfigurationFile(const string &fileName) {
     string content = string((istreambuf_iterator<char>(in)), (istreambuf_iterator<char>()));
     sajson::document json = sajson::parse(sajson::literal(content.c_str()));
     return json;
+}
+
+int parseJavaMajorVersion(const string &releaseFileContent) {
+    const string versionKey = "JAVA_VERSION=";
+    istringstream lines(releaseFileContent);
+    string line;
+    while (getline(lines, line)) {
+        if (line.compare(0, versionKey.size(), versionKey) != 0) {
+            continue;
+        }
+        string version = line.substr(versionKey.size());
+        version.erase(remove_if(version.begin(), version.end(), [](char c) { return c == '"' || c == '\r'; }), version.end());
+        // Java 8 and earlier use "1.<major>.0_<update>", Java 9 and later use "<major>[.<minor>.<patch>]"
+        if (version.compare(0, 2, "1.") == 0) {
+            version = version.substr(2);
+        }
+        int majorVersion = 0;
+        for (size_t index = 0; index < version.size() && isdigit(static_cast<unsigned char>(version[index])); index++) {
+            majorVersion = majorVersion * 10 + (version[index] - '0');
+        }
+        return majorVersion;
+    }
+    return 0;
+}
+
+jint getJniVersionForJavaMajorVersion(int javaMajorVersion) {
+    if (javaMajorVersion >= 24) return JNI_VERSION_24;
+    if (javaMajorVersion >= 21) return JNI_VERSION_21;
+    if (javaMajorVersion >= 20) return JNI_VERSION_20;
+    if (javaMajorVersion >= 19) return JNI_VERSION_19;
+    if (javaMajorVersion >= 10) return JNI_VERSION_10;
+    if (javaMajorVersion >= 9) return JNI_VERSION_9;
+    if (javaMajorVersion >= 8) return JNI_VERSION_1_8;
+    return JNI_VERSION_1_6;
+}
+
+vector<string> getZgcVmOptions(int javaMajorVersion) {
+    if (javaMajorVersion == 0 || javaMajorVersion < 15) {
+        // ZGC was experimental before Java 15. Also the safe choice when the version is unknown.
+        return {"-XX:+UnlockExperimentalVMOptions", "-XX:+UseZGC"};
+    }
+    if (javaMajorVersion < 21) {
+        return {"-XX:+UseZGC"};
+    }
+    if (javaMajorVersion < 23) {
+        // Generational ZGC was added in Java 21 but only became the default in Java 23
+        return {"-XX:+UseZGC", "-XX:+ZGenerational"};
+    }
+    // Java 23 made generational ZGC the default, and Java 24 removed the ZGenerational option
+    return {"-XX:+UseZGC"};
+}
+
+/**
+ * Reads the major Java version from the "release" file in the JRE directory. Returns 0 if it can't be determined,
+ * for example for a Java 8 JRE copied out of a JDK, which has no "release" file.
+ */
+static int readJavaMajorVersion(const dropt_char *jrePath) {
+#ifdef UNICODE
+    wstring releaseFilePath = wstring(jrePath) + L"/release";
+    // On Windows, fstream's constructor accepts a wchar_t file name that is unicode.
+    std::fstream in(releaseFilePath.c_str(), std::ios::in | std::ios::binary);
+#else
+    string releaseFilePath = string(jrePath) + "/release";
+    ifstream in(releaseFilePath.c_str(), std::ios::in | std::ios::binary);
+#endif
+    if (!in) {
+        return 0;
+    }
+    string content = string((istreambuf_iterator<char>(in)), (istreambuf_iterator<char>()));
+    return parseJavaMajorVersion(content);
 }
 
 static bool hasJsonValue(sajson::value jsonObject, const char *key, sajson::type expectedType) {
@@ -567,6 +639,12 @@ void launchJavaVM(const LaunchJavaVMCallback &callback) {
     else {
         jrePath = DROPT_TEXT_LITERAL("jre");
     }
+    // Read before loadJNIFunctions, which can change the working directory on macOS
+    const int javaMajorVersion = readJavaMajorVersion(jrePath);
+    if (verbose) {
+        cout << "Detected Java major version " << javaMajorVersion << " (0 means unknown)" << endl;
+    }
+
     if (!loadJNIFunctions(jrePath, &getDefaultJavaVMInitArgs, &createJavaVM)) {
         cerr << "Error: failed to load VM runtime library!" << endl;
         exit(EXIT_FAILURE);
@@ -574,7 +652,7 @@ void launchJavaVM(const LaunchJavaVMCallback &callback) {
 
     // get default init arguments
     JavaVMInitArgs args;
-    args.version = JNI_VERSION_1_6;
+    args.version = getJniVersionForJavaMajorVersion(javaMajorVersion);
     args.options = nullptr;
     args.nOptions = 0;
     args.ignoreUnrecognized = JNI_TRUE;
@@ -582,16 +660,40 @@ void launchJavaVM(const LaunchJavaVMCallback &callback) {
     if (hasJsonValue(jsonRoot, "jniVersion", sajson::TYPE_INTEGER)) {
         sajson::value jniVersion = getJsonValue(jsonRoot, "jniVersion");
         switch (jniVersion.get_integer_value()) {
+            case 6:args.version = JNI_VERSION_1_6;
+                break;
             case 8:args.version = JNI_VERSION_1_8;
+                break;
+            case 9:args.version = JNI_VERSION_9;
+                break;
+            case 10:args.version = JNI_VERSION_10;
+                break;
+            case 19:args.version = JNI_VERSION_19;
+                break;
+            case 20:args.version = JNI_VERSION_20;
+                break;
+            case 21:args.version = JNI_VERSION_21;
+                break;
+            case 24:args.version = JNI_VERSION_24;
                 break;
             default:args.version = JNI_VERSION_1_6;
                 break;
         }
     }
 
-    if (getDefaultJavaVMInitArgs(&args) < 0) {
-        cerr << "Error: failed to load default Java VM arguments!" << endl;
-        exit(EXIT_FAILURE);
+    if (getDefaultJavaVMInitArgs(&args) < 0 && args.version != JNI_VERSION_1_6) {
+        // Every JVM since Java 6 supports JNI 1.6, so retry with it in case the version was detected wrong
+        if (verbose) {
+            cout << "JNI version " << hex << args.version << dec << " not supported, retrying with JNI 1.6" << endl;
+        }
+        args.version = JNI_VERSION_1_6;
+        if (getDefaultJavaVMInitArgs(&args) < 0) {
+            cerr << "Error: failed to load default Java VM arguments!" << endl;
+            exit(EXIT_FAILURE);
+        }
+    }
+    if (verbose) {
+        cout << "Using JNI version " << hex << args.version << dec << endl;
     }
 
     // fill VM options
@@ -610,17 +712,21 @@ void launchJavaVM(const LaunchJavaVMCallback &callback) {
                 << hasJsonValue(jsonRoot, "useZgcIfSupportedOs", sajson::TYPE_TRUE)
                 << endl;
     }
+    auto addVmOption = [&](const string &optionValue) {
+        JavaVMOption option;
+        optionStrings.push_back(make_unique<char *>(strdup(optionValue.c_str())));
+        option.optionString = *optionStrings.back();
+        option.extraInfo = nullptr;
+        optionsVector.push_back(option);
+    };
+
     if (isZgcSupported() && hasJsonValue(jsonRoot, "useZgcIfSupportedOs", sajson::TYPE_TRUE)) {
-        JavaVMOption unlockExperimental;
-        unlockExperimental.optionString = (char *) "-XX:+UnlockExperimentalVMOptions";
-        unlockExperimental.extraInfo = nullptr;
-        optionsVector.push_back(unlockExperimental);
-        JavaVMOption useZGC;
-        useZGC.optionString = (char *) "-XX:+UseZGC";
-        useZGC.extraInfo = nullptr;
-        optionsVector.push_back(useZGC);
+        for (const string &zgcOption : getZgcVmOptions(javaMajorVersion)) {
+            addVmOption(zgcOption);
+        }
     }
 
+    bool hasEnableNativeAccessVmArg = false;
     if (hasJsonValue(jsonRoot, "vmArgs", sajson::TYPE_ARRAY)) {
         sajson::value vmArgs = getJsonValue(jsonRoot, "vmArgs");
 
@@ -629,12 +735,17 @@ void launchJavaVM(const LaunchJavaVMCallback &callback) {
             if (verbose) {
                 cout << "  # " << vmArgValue << endl;
             }
-            JavaVMOption option;
-            optionStrings.push_back(make_unique<char *>(strdup(vmArgValue.c_str())));
-            option.optionString = *optionStrings.back();
-            option.extraInfo = nullptr;
-            optionsVector.push_back(option);
+            if (vmArgValue.compare(0, 22, "--enable-native-access") == 0) {
+                hasEnableNativeAccessVmArg = true;
+            }
+            addVmOption(vmArgValue);
         }
+    }
+
+    // Java 24 and later warn when classpath code loads native libraries (JEP 472). Packr apps load their code from the
+    // classpath, so allow it unless the configuration already chose what to allow.
+    if (javaMajorVersion >= 24 && !hasEnableNativeAccessVmArg) {
+        addVmOption("--enable-native-access=ALL-UNNAMED");
     }
 
     args.nOptions = optionsVector.size();

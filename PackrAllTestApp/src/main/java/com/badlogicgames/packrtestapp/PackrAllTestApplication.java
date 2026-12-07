@@ -43,6 +43,13 @@ public class PackrAllTestApplication {
 		  Path javaExecutablePath = Paths.get(System.getProperty("java.home")).resolve("bin").resolve("java");
 		  new ProcessBuilder(javaExecutablePath.toString(), "-version").inheritIO().start().waitFor();
 
+		  // On Java 24+ this triggers the native access check, which warns unless the launcher passed --enable-native-access
+		  try {
+				System.loadLibrary("packr-test-library-that-does-not-exist");
+		  } catch (UnsatisfiedLinkError expected) {
+				System.out.println("Native library loading checked");
+		  }
+
 		  Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
 				System.out
 					.println("Received uncaught exception in thread.getName()=" + thread.getName() + ", Thread.currentThread().getName()=" + Thread.currentThread()

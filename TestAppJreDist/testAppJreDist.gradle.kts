@@ -111,7 +111,7 @@ data class JvmRemoteArchiveInformation(
  *
  * JREs are downloaded for Java 8 versions because there's no need for the JDKs
  *
- * JDKs are downloaded for Java 11 and 14 so that minimal JREs can be generated using jlink
+ * JDKs are downloaded for Java 11, 17, 21 and 25 so that minimal JREs can be generated using jlink
  */
 @Suppress("SpellCheckingInspection") val jvmRemoteArchiveInformationList = listOf( // Linux x86-64 Java 8
    JvmRemoteArchiveInformation(
@@ -207,6 +207,54 @@ data class JvmRemoteArchiveInformation(
    JvmRemoteArchiveInformation(
       uri("https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.3%2B7/OpenJDK17U-jdk_x64_windows_hotspot_17.0.3_7.zip").toURL(),
       "595e361d1bbb627fe4a496e3c26c2a1562d118776310cfeb9ae8845e2906d9ab"
+   ),
+
+   // Linux x86-64 Java 21
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz").toURL(),
+      "bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e"
+   ),
+
+   // Linux x86-64 Java 25
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz").toURL(),
+      "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+   ),
+
+   // macOS x86-64 Java 21
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_mac_hotspot_21.0.13.1_2.tar.gz").toURL(),
+      "1b5eff1741bb83d32e2e19aade71452bb42e40f047c01d3e178d438304c9a26d"
+   ),
+
+   // macOS aarch64 Java 21
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz").toURL(),
+      "48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14"
+   ),
+
+   // macOS x86-64 Java 25
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_mac_hotspot_25.0.5.1_2.tar.gz").toURL(),
+      "b4b96fb7b9babd1b4faab1238e1835d0d7dd77b0690d220643c749a9ac00db36"
+   ),
+
+   // macOS aarch64 Java 25
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz").toURL(),
+      "248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b"
+   ),
+
+   // Windows x86-64 Java 21
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip").toURL(),
+      "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"
+   ),
+
+   // Windows x86-64 Java 25
+   JvmRemoteArchiveInformation(
+      uri("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip").toURL(),
+      "849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b"
    )
 )
 
@@ -232,6 +280,12 @@ fun getJvmVersion(jdkFilename: String): JavaVersion {
       }
       jdkFilenameLowercase.contains("openjdk17u") -> {
          JavaVersion.VERSION_17
+      }
+      jdkFilenameLowercase.contains("openjdk21u") -> {
+         JavaVersion.VERSION_21
+      }
+      jdkFilenameLowercase.contains("openjdk25u") -> {
+         JavaVersion.VERSION_25
       }
       else -> throw GradleException("Unknown Java version for JDK $jdkFilename")
    }
@@ -408,7 +462,7 @@ extractJdkTasks.forEach { extractJdkTask ->
       outputs.dir(jlinkPath.toFile())
 
       doFirst { // jlink requires the directory to not exist when it runs
-         Files.deleteIfExists(jlinkPath)
+         jlinkPath.toFile().deleteRecursively()
       }
 
       doLast {

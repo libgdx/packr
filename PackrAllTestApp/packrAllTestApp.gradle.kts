@@ -82,6 +82,8 @@ java {
 // The test app runs inside every bundled JRE, including Java 8, so its bytecode must stay at Java 8
 tasks.named<JavaCompile>(JavaPlugin.COMPILE_JAVA_TASK_NAME) {
    options.release = 8
+   // Java 8 is intentionally targeted, so don't warn that it's obsolete
+   options.compilerArgs.add("-Xlint:-options")
 }
 
 /**
@@ -227,9 +229,16 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
             if (!outputAsString.contains("Testing uncaught exception handler.")) {
                throw GradleException("Packr bundle in $packrOutputDirectory didn't throw \"Testing uncaught exception handler.\"")
             }
-            if (fileNameNoExtension.lowercase()
-                   .contains("jdk14") && !outputAsString.contains("Using The Z Garbage Collector")) {
+            val javaMajorVersion = getJavaMajorVersion(path)
+            if (isUsingZgc(javaMajorVersion) && !outputAsString.contains("Using The Z Garbage Collector")) {
                throw GradleException("Packr bundle in $packrOutputDirectory didn't execute using the Z garbage collector")
+            }
+            // Only JREs with a "release" file are detected, which excludes the Java 8 JDK whose nested jre directory is bundled
+            if (javaMajorVersion >= 11 && !outputAsString.contains("Detected Java major version $javaMajorVersion ")) {
+               throw GradleException("Packr launcher in $packrOutputDirectory didn't detect Java version $javaMajorVersion")
+            }
+            if (errorAsString.contains("A restricted method in java.lang.System has been called")) {
+               throw GradleException("Packr bundle in $packrOutputDirectory printed a native access warning, --enable-native-access wasn't applied")
             }
             if (!errorAsString.contains("Runtime Environment")) {
                throw GradleException("Packr bundle in $packrOutputDirectory didn't print java information to error output.")
@@ -243,6 +252,17 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
 tasks.named("check") {
    dependsOn(createTestDirectory)
 }
+
+/**
+ * Parses the Java major version from a Temurin archive name such as OpenJDK21U-jlink-jre_x64_linux_hotspot_21.tar.gz, or 0 if it isn't recognized.
+ */
+fun getJavaMajorVersion(jvmArchivePath: Path): Int =
+   Regex("openjdk(\\d+)u", RegexOption.IGNORE_CASE).find(jvmArchivePath.fileName.toString())?.groupValues?.get(1)?.toInt() ?: 0
+
+/**
+ * Bundles for the newest Java versions are tested with ZGC so that the launcher's version specific ZGC options get exercised.
+ */
+fun isUsingZgc(javaMajorVersion: Int): Boolean = javaMajorVersion >= 21
 
 /**
  * Gradle property specifying where the JDK archives directory is
@@ -326,7 +346,7 @@ fun createPackrContent(jdkPath: Path, osFamily: String, destination: Path) {
       args("Djava.awt.headless=true")
       args("--vmargs")
       args("XstartOnFirstThread")
-      if (jdkPath.fileName.toString().lowercase().contains("jdk14")) {
+      if (isUsingZgc(getJavaMajorVersion(jdkPath))) {
          args("--useZgcIfSupportedOs")
          args("--vmargs")
          args("Xlog:gc")

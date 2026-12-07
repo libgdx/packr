@@ -216,3 +216,28 @@ TEST(PackrLauncherTest, test_setCmdLineArguments) {
     }
     delete[](commandLineArguments);
 }
+TEST(PackrLauncherTests, test_parseJavaMajorVersion) {
+    ASSERT_EQ(8, parseJavaMajorVersion("IMPLEMENTOR=\"Temurin\"\nJAVA_VERSION=\"1.8.0_332\"\nOS_NAME=\"Linux\"\n"));
+    ASSERT_EQ(11, parseJavaMajorVersion("JAVA_VERSION=\"11.0.15\"\n"));
+    ASSERT_EQ(21, parseJavaMajorVersion("JAVA_RUNTIME_VERSION=\"21.0.5+11-LTS\"\nJAVA_VERSION=\"21.0.5\"\r\nJAVA_VERSION_DATE=\"2024-10-15\"\r\n"));
+    ASSERT_EQ(25, parseJavaMajorVersion("JAVA_VERSION=\"25\"\n"));
+    ASSERT_EQ(0, parseJavaMajorVersion("JAVA_VERSION_DATE=\"2024-10-15\"\n"));
+    ASSERT_EQ(0, parseJavaMajorVersion(""));
+}
+
+TEST(PackrLauncherTests, test_getJniVersionForJavaMajorVersion) {
+    ASSERT_EQ(JNI_VERSION_1_6, getJniVersionForJavaMajorVersion(0));
+    ASSERT_EQ(JNI_VERSION_1_8, getJniVersionForJavaMajorVersion(8));
+    ASSERT_EQ(JNI_VERSION_10, getJniVersionForJavaMajorVersion(17));
+    ASSERT_EQ(JNI_VERSION_21, getJniVersionForJavaMajorVersion(21));
+    ASSERT_EQ(JNI_VERSION_24, getJniVersionForJavaMajorVersion(25));
+}
+
+TEST(PackrLauncherTests, test_getZgcVmOptions) {
+    const std::vector<std::string> experimental{"-XX:+UnlockExperimentalVMOptions", "-XX:+UseZGC"};
+    ASSERT_EQ(experimental, getZgcVmOptions(0));
+    ASSERT_EQ(experimental, getZgcVmOptions(14));
+    ASSERT_EQ(std::vector<std::string>{"-XX:+UseZGC"}, getZgcVmOptions(17));
+    ASSERT_EQ((std::vector<std::string>{"-XX:+UseZGC", "-XX:+ZGenerational"}), getZgcVmOptions(21));
+    ASSERT_EQ(std::vector<std::string>{"-XX:+UseZGC"}, getZgcVmOptions(25));
+}

@@ -19,9 +19,29 @@
 #include <jni.h>
 #include <dropt.h>
 #include <string>
+#include <vector>
 
 #if !defined(JNI_VERSION_1_8)
 # define JNI_VERSION_1_8 0x00010008
+#endif
+// Newer JNI versions, defined here in case the jni.h used for compiling is older than the JRE being launched
+#if !defined(JNI_VERSION_9)
+# define JNI_VERSION_9 0x00090000
+#endif
+#if !defined(JNI_VERSION_10)
+# define JNI_VERSION_10 0x000a0000
+#endif
+#if !defined(JNI_VERSION_19)
+# define JNI_VERSION_19 0x00130000
+#endif
+#if !defined(JNI_VERSION_20)
+# define JNI_VERSION_20 0x00140000
+#endif
+#if !defined(JNI_VERSION_21)
+# define JNI_VERSION_21 0x00150000
+#endif
+#if !defined(JNI_VERSION_24)
+# define JNI_VERSION_24 0x00180000
 #endif
 
 typedef jint(JNICALL *GetDefaultJavaVMInitArgs)(void*);
@@ -52,3 +72,21 @@ extern "C" {
 
 	bool isZgcSupported();
 }
+
+/* Java runtime version handling, shared by all platforms */
+
+/**
+ * Parses the major Java version from the content of a JRE's "release" file, e.g. 8 for JAVA_VERSION="1.8.0_332" or 21 for JAVA_VERSION="21.0.5".
+ * Returns 0 if the version can't be found.
+ */
+int parseJavaMajorVersion(const std::string &releaseFileContent);
+
+/**
+ * Returns the highest JNI version supported by the given major Java version, or JNI_VERSION_1_6 if the Java version is unknown (0).
+ */
+jint getJniVersionForJavaMajorVersion(int javaMajorVersion);
+
+/**
+ * Returns the VM options needed to enable ZGC for the given major Java version, or for an unknown Java version (0).
+ */
+std::vector<std::string> getZgcVmOptions(int javaMajorVersion);
