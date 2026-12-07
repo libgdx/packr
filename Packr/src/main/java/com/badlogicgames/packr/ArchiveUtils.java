@@ -21,17 +21,16 @@ import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.archivers.ArchiveInputStream;
 import org.apache.commons.compress.archivers.ArchiveOutputStream;
 import org.apache.commons.compress.archivers.ArchiveStreamFactory;
-import org.apache.commons.compress.archivers.jar.JarArchiveEntry;
 import org.apache.commons.compress.archivers.jar.JarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.apache.commons.compress.archivers.tar.TarConstants;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.archivers.zip.ZipFile;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.apache.commons.compress.compressors.CompressorStreamFactory;
-import org.apache.commons.compress.utils.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,7 +44,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributeView;
@@ -53,11 +51,21 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
-import java.util.Enumeration;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.attribute.PosixFilePermission.GROUP_EXECUTE;
+import static java.nio.file.attribute.PosixFilePermission.GROUP_READ;
+import static java.nio.file.attribute.PosixFilePermission.GROUP_WRITE;
+import static java.nio.file.attribute.PosixFilePermission.OTHERS_EXECUTE;
+import static java.nio.file.attribute.PosixFilePermission.OTHERS_READ;
+import static java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE;
+import static java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE;
+import static java.nio.file.attribute.PosixFilePermission.OWNER_READ;
+import static java.nio.file.attribute.PosixFilePermission.OWNER_WRITE;
 import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.LONGFILE_GNU;
 
 /**
@@ -80,31 +88,36 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	 private static final Logger LOG = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
 	 /**
+	  * The Unix mode bit of each POSIX permission.
+	  */
+	 private static final Map<PosixFilePermission, Integer> PERMISSION_BIT_MASKS = Map.of(
+		 OWNER_READ, OWNER_READ_BIT_MASK, OWNER_WRITE, OWNER_WRITE_BIT_MASK, OWNER_EXECUTE, OWNER_EXECUTE_BIT_MASK,
+		 GROUP_READ, GROUP_READ_BIT_MASK, GROUP_WRITE, GROUP_WRITE_BIT_MASK, GROUP_EXECUTE, GROUP_EXECUTE_BIT_MASK,
+		 OTHERS_READ, OTHERS_READ_BIT_MASK, OTHERS_WRITE, OTHERS_WRITE_BIT_MASK, OTHERS_EXECUTE, OTHERS_EXECUTE_BIT_MASK);
+
+	 /**
 	  * No need for an instance, everything is static.
 	  */
 	 private ArchiveUtils () {
-		  super();
 	 }
 
 	 /**
 	  * Extracts an archive into {@code extractToDirectory}.
-	  * <p>
-	  * <b>NOTE:</b> Symbolic links are not handled.
 	  *
-	  * @param archivePath        the archive to extract
+	  * @param archivePath the archive to extract
 	  * @param extractToDirectory the directory to extract into
-	  * @throws IOException         if an IO error occurs
+	  *
+	  * @throws IOException if an IO error occurs, or an entry would be extracted outside of {@code extractToDirectory}
 	  * @throws CompressorException if a compression exception occurs
-	  * @throws ArchiveException    if an archive exception occurs
+	  * @throws ArchiveException if an archive exception occurs
 	  */
-	 public static void extractArchive (Path archivePath, Path extractToDirectory)
-		 throws IOException, CompressorException, ArchiveException {
+	 public static void extractArchive (Path archivePath, Path extractToDirectory) throws IOException, CompressorException, ArchiveException {
 		  try (InputStream jdkInputStream = new BufferedInputStream(Files.newInputStream(archivePath))) {
 				String compressorType = null;
 				try {
 					 compressorType = CompressorStreamFactory.detect(jdkInputStream);
 				} catch (CompressorException exception) {
-					 LOG.debug("Didn't detect any compression for archive " + archivePath + ": " + exception.getMessage());
+					 LOG.debug("Didn't detect any compression for archive {}: {}", archivePath, exception.getMessage());
 				}
 				InputStream decompressedJdkInputStream = jdkInputStream;
 				if (compressorType != null) {
@@ -113,24 +126,19 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 				}
 
 				switch (ArchiveStreamFactory.detect(decompressedJdkInputStream)) {
-				case ArchiveStreamFactory.ZIP:
-					 if (compressorType != null) {
-						  LOG.error("Cannot extract Zip archives that are wrapped in additional compression");
-					 } else {
-						  extractZipArchive(archivePath, extractToDirectory);
+					 case ArchiveStreamFactory.ZIP -> {
+						  if (compressorType != null) {
+								LOG.error("Cannot extract Zip archives that are wrapped in additional compression");
+						  } else {
+								extractZipArchive(archivePath, extractToDirectory);
+						  }
 					 }
-					 break;
-				case ArchiveStreamFactory.JAR:
-					 extractJarArchive(decompressedJdkInputStream, extractToDirectory);
-					 break;
-				case ArchiveStreamFactory.TAR:
-					 extractTarArchive(decompressedJdkInputStream, extractToDirectory);
-					 break;
-				default:
-					 LOG.error("No special handling for archive type " + archivePath
-						 + ". Permissions and links will not be properly handled.");
-					 extractGenericArchive(decompressedJdkInputStream, extractToDirectory);
-					 break;
+					 case ArchiveStreamFactory.JAR -> extractJarArchive(decompressedJdkInputStream, extractToDirectory);
+					 case ArchiveStreamFactory.TAR -> extractTarArchive(decompressedJdkInputStream, extractToDirectory);
+					 default -> {
+						  LOG.error("No special handling for archive type {}. Permissions and links will not be properly handled.", archivePath);
+						  extractGenericArchive(decompressedJdkInputStream, extractToDirectory);
+					 }
 				}
 		  }
 	 }
@@ -139,23 +147,23 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  * Extracts an archive using {@link ArchiveStreamFactory#createArchiveInputStream(InputStream)} with no special handling of symbolic links or file
 	  * permissions.
 	  *
-	  * @param inputStream        the archive input stream
+	  * @param inputStream the archive input stream
 	  * @param extractToDirectory the directory to extract the archive into
+	  *
 	  * @throws ArchiveException if an archive error occurs
-	  * @throws IOException      if an IO error occurs
+	  * @throws IOException if an IO error occurs
 	  */
-	 private static void extractGenericArchive (InputStream inputStream, Path extractToDirectory)
-		 throws ArchiveException, IOException {
-		  final ArchiveInputStream archiveInputStream = new ArchiveStreamFactory().createArchiveInputStream(inputStream);
+	 private static void extractGenericArchive (InputStream inputStream, Path extractToDirectory) throws ArchiveException, IOException {
+		  final ArchiveInputStream<? extends ArchiveEntry> archiveInputStream = new ArchiveStreamFactory().createArchiveInputStream(inputStream);
 
 		  ArchiveEntry entry;
 		  while ((entry = archiveInputStream.getNextEntry()) != null) {
 				if (!archiveInputStream.canReadEntryData(entry)) {
-					 LOG.error("Failed to read archive entry " + entry);
+					 LOG.error("Failed to read archive entry {}", entry);
 					 continue;
 				}
 
-				Path entryExtractPath = extractToDirectory.resolve(getEntryAsPath(entry));
+				Path entryExtractPath = resolveEntryPath(extractToDirectory, entry);
 				if (entry.isDirectory()) {
 					 Files.createDirectories(entryExtractPath);
 				} else {
@@ -170,68 +178,46 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  * Extracts a TAR archive. If the current platform supports POSIX permissions, the archive entry permissions are applied to the create file or directory.
 	  * Symbolic and "hard" links are also support.
 	  *
-	  * @param inputStream        the archive input stream
+	  * @param inputStream the archive input stream
 	  * @param extractToDirectory the directory to extract the archive into
+	  *
 	  * @throws IOException if an IO error occurs
 	  */
 	 private static void extractTarArchive (InputStream inputStream, Path extractToDirectory) throws IOException {
 		  final TarArchiveInputStream archiveInputStream = new TarArchiveInputStream(inputStream);
 
 		  TarArchiveEntry entry;
-		  while ((entry = archiveInputStream.getNextTarEntry()) != null) {
+		  while ((entry = archiveInputStream.getNextEntry()) != null) {
 				if (!archiveInputStream.canReadEntryData(entry)) {
-					 LOG.error("Failed to read archive entry " + entry);
+					 LOG.error("Failed to read archive entry {}", entry);
 					 continue;
 				}
 
-				Path entryExtractPath = extractToDirectory.resolve(getEntryAsPath(entry));
+				Path entryExtractPath = resolveEntryPath(extractToDirectory, entry);
 
 				if (entry.isLink()) {
-					 Path linkTarget = Paths.get(entry.getLinkName());
 					 Files.deleteIfExists(entryExtractPath);
-					 Files.createLink(entryExtractPath, linkTarget);
+					 Files.createLink(entryExtractPath, Path.of(entry.getLinkName()));
 				} else if (entry.isSymbolicLink()) {
-					 Path linkTarget = Paths.get(entry.getLinkName());
 					 Files.deleteIfExists(entryExtractPath);
-					 Files.createSymbolicLink(entryExtractPath, linkTarget);
+					 Files.createSymbolicLink(entryExtractPath, Path.of(entry.getLinkName()));
+				} else if (entry.isDirectory()) {
+					 Files.createDirectories(entryExtractPath);
 				} else {
-					 if (entry.isDirectory()) {
-						  Files.createDirectories(entryExtractPath);
-					 } else {
-						  Files.createDirectories(entryExtractPath.getParent());
-						  Files.copy(archiveInputStream, entryExtractPath, StandardCopyOption.REPLACE_EXISTING);
-					 }
+					 Files.createDirectories(entryExtractPath.getParent());
+					 Files.copy(archiveInputStream, entryExtractPath, StandardCopyOption.REPLACE_EXISTING);
 				}
 				setLastModifiedTime(entryExtractPath, FileTime.fromMillis(entry.getLastModifiedDate().getTime()));
-				Set<PosixFilePermission> permissions = getPosixFilePermissions(entry);
-				setPosixPermissions(entryExtractPath, permissions);
+				setPosixPermissions(entryExtractPath, getPosixFilePermissions(entry.getMode(), entry.isSymbolicLink(), entry.isDirectory()));
 		  }
 	 }
 
-	 private static Set<PosixFilePermission> getPosixFilePermissions (final TarArchiveEntry entry) {
-		  int mode = entry.getMode();
+	 /**
+	  * Converts a Unix mode into POSIX permissions, using a default mode if {@code mode} is 0.
+	  */
+	 private static Set<PosixFilePermission> getPosixFilePermissions (int mode, boolean isSymbolicLink, boolean isDirectory) {
 		  if (mode == 0) {
-				if (entry.isSymbolicLink()) {
-					 mode = DEFAULT_LINK_MODE;
-				} else if (entry.isDirectory()) {
-					 mode = DEFAULT_DIRECTORY_MODE;
-				} else {
-					 mode = DEFAULT_FILE_MODE;
-				}
-		  }
-		  return getPosixFilePermissions(mode);
-	 }
-
-	 private static Set<PosixFilePermission> getPosixFilePermissions (final ZipArchiveEntry entry) {
-		  int mode = entry.getUnixMode();
-		  if (mode == 0) {
-				if (entry.isUnixSymlink()) {
-					 mode = DEFAULT_LINK_MODE;
-				} else if (entry.isDirectory()) {
-					 mode = DEFAULT_DIRECTORY_MODE;
-				} else {
-					 mode = DEFAULT_FILE_MODE;
-				}
+				mode = isSymbolicLink ? DEFAULT_LINK_MODE : isDirectory ? DEFAULT_DIRECTORY_MODE : DEFAULT_FILE_MODE;
 		  }
 		  return getPosixFilePermissions(mode);
 	 }
@@ -240,46 +226,27 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  * Converts a bit masked integer into a set of {@link PosixFilePermission}s.
 	  *
 	  * @param mode the permissions bit mask
+	  *
 	  * @return a set of permission enums based on {@code mode}
+	  *
 	  * @see #OWNER_READ_BIT_MASK
 	  */
 	 private static Set<PosixFilePermission> getPosixFilePermissions (final int mode) {
-		  Set<PosixFilePermission> permissions = new HashSet<>();
-		  if ((mode & OWNER_READ_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OWNER_READ);
-		  }
-		  if ((mode & OWNER_WRITE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OWNER_WRITE);
-		  }
-		  if ((mode & OWNER_EXECUTE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OWNER_EXECUTE);
-		  }
-		  if ((mode & GROUP_READ_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.GROUP_READ);
-		  }
-		  if ((mode & GROUP_WRITE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.GROUP_WRITE);
-		  }
-		  if ((mode & GROUP_EXECUTE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.GROUP_EXECUTE);
-		  }
-		  if ((mode & OTHERS_READ_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OTHERS_READ);
-		  }
-		  if ((mode & OTHERS_WRITE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OTHERS_WRITE);
-		  }
-		  if ((mode & OTHERS_EXECUTE_BIT_MASK) != 0) {
-				permissions.add(PosixFilePermission.OTHERS_EXECUTE);
-		  }
+		  Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
+		  PERMISSION_BIT_MASKS.forEach((permission, bitMask) -> {
+				if ((mode & bitMask) != 0) {
+					 permissions.add(permission);
+				}
+		  });
 		  return permissions;
 	 }
 
 	 /**
 	  * If the current platform supports POSIX permissions, they are applied to {@code path}.
 	  *
-	  * @param path        the path to apply {@code permissions} on if the current platform supports POSIX permissions
+	  * @param path the path to apply {@code permissions} on if the current platform supports POSIX permissions
 	  * @param permissions the permissions to apply to {@code path} if the current platform supports POSIX permissions
+	  *
 	  * @throws IOException if an IO error occurs
 	  */
 	 private static void setPosixPermissions (Path path, Set<PosixFilePermission> permissions) throws IOException {
@@ -296,17 +263,18 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  * Extracts a JAR archive. If the current platform supports POSIX permissions, the archive entry permissions are applied to the created file or directory.
 	  * Symbolic links are also supported.
 	  *
-	  * @param inputStream        the archive input stream
+	  * @param inputStream the archive input stream
 	  * @param extractToDirectory the directory to extract the archive into
+	  *
 	  * @throws IOException if an IO error occurs
 	  */
 	 private static void extractJarArchive (InputStream inputStream, Path extractToDirectory) throws IOException {
 		  final JarArchiveInputStream archiveInputStream = new JarArchiveInputStream(inputStream);
 
-		  JarArchiveEntry entry;
-		  while ((entry = archiveInputStream.getNextJarEntry()) != null) {
+		  ZipArchiveEntry entry;
+		  while ((entry = archiveInputStream.getNextEntry()) != null) {
 				if (!archiveInputStream.canReadEntryData(entry)) {
-					 LOG.error("Failed to read archive entry " + entry);
+					 LOG.error("Failed to read archive entry {}", entry);
 					 continue;
 				}
 				extractZipEntry(extractToDirectory, archiveInputStream, entry);
@@ -319,30 +287,26 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  *
 	  * @param extractToDirectory the directory to extract to
 	  * @param archiveInputStream the archive input stream
-	  * @param entry              the entry to extract
+	  * @param entry the entry to extract
+	  *
 	  * @throws IOException if an IO error occurs
 	  */
-	 private static void extractZipEntry (Path extractToDirectory, InputStream archiveInputStream, ZipArchiveEntry entry)
-		 throws IOException {
-		  Path entryExtractPath = extractToDirectory.resolve(getEntryAsPath(entry));
+	 private static void extractZipEntry (Path extractToDirectory, InputStream archiveInputStream, ZipArchiveEntry entry) throws IOException {
+		  Path entryExtractPath = resolveEntryPath(extractToDirectory, entry);
 
 		  if (entry.isUnixSymlink()) {
-				final byte[] contentBuffer = new byte[8192];
-				final int contentLength = IOUtils.readFully(archiveInputStream, contentBuffer);
-				Path linkTarget = Paths.get(new String(contentBuffer, 0, contentLength, StandardCharsets.UTF_8));
+				// The content of a symbolic link entry is the link target
+				Path linkTarget = Path.of(new String(archiveInputStream.readAllBytes(), StandardCharsets.UTF_8));
 				Files.deleteIfExists(entryExtractPath);
 				Files.createSymbolicLink(entryExtractPath, linkTarget);
+		  } else if (entry.isDirectory()) {
+				Files.createDirectories(entryExtractPath);
 		  } else {
-				if (entry.isDirectory()) {
-					 Files.createDirectories(entryExtractPath);
-				} else {
-					 Files.createDirectories(entryExtractPath.getParent());
-					 Files.copy(archiveInputStream, entryExtractPath, StandardCopyOption.REPLACE_EXISTING);
-				}
+				Files.createDirectories(entryExtractPath.getParent());
+				Files.copy(archiveInputStream, entryExtractPath, StandardCopyOption.REPLACE_EXISTING);
 		  }
 		  setLastModifiedTime(entryExtractPath, entry.getLastModifiedTime());
-		  Set<PosixFilePermission> permissions = getPosixFilePermissions(entry);
-		  setPosixPermissions(entryExtractPath, permissions);
+		  setPosixPermissions(entryExtractPath, getPosixFilePermissions(entry.getUnixMode(), entry.isUnixSymlink(), entry.isDirectory()));
 	 }
 
 	 private static void setLastModifiedTime (Path path, FileTime lastModifiedTime) throws IOException {
@@ -354,27 +318,36 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 		  pathAttributeView.setTimes(lastModifiedTime, fileAttributes.lastAccessTime(), fileAttributes.creationTime());
 	 }
 
-	 private static Path getEntryAsPath (ArchiveEntry entry) throws IOException {
-		  Path entryAsPath = Paths.get(entry.getName());
+	 /**
+	  * Resolves where {@code entry} is extracted to, refusing entries that would end up outside of {@code extractToDirectory}, like "../evil" ("Zip Slip").
+	  *
+	  * @throws IOException if the entry is an absolute path or outside of {@code extractToDirectory}
+	  */
+	 private static Path resolveEntryPath (Path extractToDirectory, ArchiveEntry entry) throws IOException {
+		  Path entryAsPath = Path.of(entry.getName());
 		  if (entryAsPath.isAbsolute()) {
 				throw new IOException("Archive contained an absolute path as an entry");
 		  }
-		  return entryAsPath;
+		  Path normalizedExtractToDirectory = extractToDirectory.toAbsolutePath().normalize();
+		  Path entryExtractPath = normalizedExtractToDirectory.resolve(entryAsPath).normalize();
+		  if (!entryExtractPath.startsWith(normalizedExtractToDirectory)) {
+				throw new IOException("Archive entry '" + entry.getName() + "' would be extracted outside of " + extractToDirectory);
+		  }
+		  return extractToDirectory.resolve(entryAsPath);
 	 }
 
 	 /**
 	  * Extracts a Zip archive. If the current platform supports POSIX permissions, the archive entry permissions are applied to the created file or directory.
 	  * Symbolic links are also supported.
 	  *
-	  * @param archivePath        the Zip archive path
+	  * @param archivePath the Zip archive path
 	  * @param extractToDirectory the directory to extract the archive into
+	  *
 	  * @throws IOException if an IO error occurs
 	  */
 	 private static void extractZipArchive (Path archivePath, Path extractToDirectory) throws IOException {
-		  try (final ZipFile zipFile = new ZipFile(archivePath.toFile())) {
-				Enumeration<ZipArchiveEntry> entries = zipFile.getEntries();
-				while (entries.hasMoreElements()) {
-					 ZipArchiveEntry entry = entries.nextElement();
+		  try (ZipFile zipFile = ZipFile.builder().setPath(archivePath).get()) {
+				for (ZipArchiveEntry entry : Collections.list(zipFile.getEntries())) {
 					 try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
 						  extractZipEntry(extractToDirectory, entryInputStream, entry);
 					 }
@@ -385,124 +358,100 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	 /**
 	  * Creates a new archive from the contents in {@code directoryToArchive}.
 	  *
-	  * @param archiveType        the type of archive to create
+	  * @param archiveType the type of archive to create
 	  * @param directoryToArchive the directory to archive the contents of
-	  * @param archiveFile        the file to write the archive to
-	  * @throws IOException      if an IO error occurs
+	  * @param archiveFile the file to write the archive to
+	  *
+	  * @throws IOException if an IO error occurs
 	  * @throws ArchiveException if an archive error occurs
 	  */
-	 public static void createArchive (ArchiveType archiveType, Path directoryToArchive, Path archiveFile)
-		 throws IOException, ArchiveException {
-		  try (OutputStream fileOutputStream = new BufferedOutputStream(Files.newOutputStream(archiveFile));
-			  ArchiveOutputStream archiveOutputStream = new ArchiveStreamFactory()
-				  .createArchiveOutputStream(archiveType.getCommonsCompressName(), fileOutputStream)) {
-
-				if (archiveType == ArchiveType.TAR) {
-					 ((TarArchiveOutputStream)archiveOutputStream).setLongFileMode(LONGFILE_GNU);
-				}
-
-				Files.walkFileTree(directoryToArchive, new SimpleFileVisitor<Path>() {
-					 @Override public FileVisitResult visitFile (Path file, BasicFileAttributes attrs) throws IOException {
-						  createAndPutArchiveEntry(archiveType, archiveOutputStream, directoryToArchive, file);
-						  archiveOutputStream.closeArchiveEntry();
-						  return FileVisitResult.CONTINUE;
-					 }
-
-					 @Override public FileVisitResult preVisitDirectory (Path dir, BasicFileAttributes attrs) throws IOException {
-						  if (Files.isSameFile(dir, directoryToArchive)) {
-								return FileVisitResult.CONTINUE;
+	 public static void createArchive (ArchiveType archiveType, Path directoryToArchive, Path archiveFile) throws IOException, ArchiveException {
+		  try (OutputStream fileOutputStream = new BufferedOutputStream(Files.newOutputStream(archiveFile))) {
+				switch (archiveType) {
+					 case ZIP -> {
+						  try (ZipArchiveOutputStream zipOutputStream = new ZipArchiveOutputStream(fileOutputStream)) {
+								writeArchive(zipOutputStream, directoryToArchive, ArchiveUtils::putZipEntry);
 						  }
-
-						  ArchiveEntry entry = archiveOutputStream.createArchiveEntry(dir.toFile(), getRelativePathString(dir, directoryToArchive));
-						  archiveOutputStream.putArchiveEntry(entry);
-						  archiveOutputStream.closeArchiveEntry();
-						  return FileVisitResult.CONTINUE;
 					 }
-				});
-
-				archiveOutputStream.finish();
+					 case TAR -> {
+						  try (TarArchiveOutputStream tarOutputStream = new TarArchiveOutputStream(fileOutputStream)) {
+								tarOutputStream.setLongFileMode(LONGFILE_GNU);
+								writeArchive(tarOutputStream, directoryToArchive, ArchiveUtils::putTarEntry);
+						  }
+					 }
+				}
 		  }
 	 }
 
-	 private static void createAndPutArchiveEntry (ArchiveType archiveType, ArchiveOutputStream archiveOutputStream,
-		 Path directoryToArchive, Path filePathToArchive) throws IOException {
-		  switch (archiveType) {
-		  case ZIP: {
-				ZipArchiveEntry entry = new ZipArchiveEntry(filePathToArchive.toFile(), getRelativePathString(filePathToArchive, directoryToArchive));
-				entry.setUnixMode(getUnixMode(filePathToArchive));
-				final boolean isSymbolicLink = Files.isSymbolicLink(filePathToArchive);
-				if (isSymbolicLink) {
-					 entry.setUnixMode(entry.getUnixMode() | ZIP_LINK_FLAG);
-				}
-				archiveOutputStream.putArchiveEntry(entry);
-				if (isSymbolicLink) {
-					 archiveOutputStream.write(getRelativePathString(Files.readSymbolicLink(filePathToArchive), directoryToArchive).getBytes(StandardCharsets.UTF_8));
-				} else {
-					 Files.copy(filePathToArchive, archiveOutputStream);
-				}
-				break;
-		  }
-		  case TAR: {
-				final boolean isSymbolicLink = Files.isSymbolicLink(filePathToArchive);
-				TarArchiveEntry entry;
-				if (isSymbolicLink) {
-					 entry = new TarArchiveEntry(getRelativePathString(filePathToArchive, directoryToArchive), TarConstants.LF_SYMLINK);
-					 entry.setLinkName(getRelativePathString(Files.readSymbolicLink(filePathToArchive), directoryToArchive));
-				} else {
-					 entry = new TarArchiveEntry(filePathToArchive.toFile(), getRelativePathString(filePathToArchive, directoryToArchive));
+	 /**
+	  * Writes the archive entry for a file or symbolic link and its content.
+	  */
+	 @FunctionalInterface private interface EntryWriter<E extends ArchiveEntry> {
+		  void putEntry (ArchiveOutputStream<E> archiveOutputStream, Path directoryToArchive, Path fileToArchive) throws IOException;
+	 }
+
+	 private static <E extends ArchiveEntry> void writeArchive (ArchiveOutputStream<E> archiveOutputStream, Path directoryToArchive,
+		 EntryWriter<E> entryWriter) throws IOException {
+		  Files.walkFileTree(directoryToArchive, new SimpleFileVisitor<>() {
+				@Override public FileVisitResult visitFile (Path file, BasicFileAttributes attrs) throws IOException {
+					 entryWriter.putEntry(archiveOutputStream, directoryToArchive, file);
+					 archiveOutputStream.closeArchiveEntry();
+					 return FileVisitResult.CONTINUE;
 				}
 
-				entry.setMode(getUnixMode(filePathToArchive));
-				archiveOutputStream.putArchiveEntry(entry);
-
-				if (!isSymbolicLink) {
-					 Files.copy(filePathToArchive, archiveOutputStream);
+				@Override public FileVisitResult preVisitDirectory (Path dir, BasicFileAttributes attrs) throws IOException {
+					 if (Files.isSameFile(dir, directoryToArchive)) {
+						  return FileVisitResult.CONTINUE;
+					 }
+					 archiveOutputStream.putArchiveEntry(archiveOutputStream.createArchiveEntry(dir.toFile(), getRelativePathString(dir, directoryToArchive)));
+					 archiveOutputStream.closeArchiveEntry();
+					 return FileVisitResult.CONTINUE;
 				}
-				break;
+		  });
+		  archiveOutputStream.finish();
+	 }
+
+	 private static void putZipEntry (ArchiveOutputStream<ZipArchiveEntry> archiveOutputStream, Path directoryToArchive, Path fileToArchive)
+		 throws IOException {
+		  ZipArchiveEntry entry = new ZipArchiveEntry(fileToArchive.toFile(), getRelativePathString(fileToArchive, directoryToArchive));
+		  boolean isSymbolicLink = Files.isSymbolicLink(fileToArchive);
+		  entry.setUnixMode(getUnixMode(fileToArchive) | (isSymbolicLink ? ZIP_LINK_FLAG : 0));
+		  archiveOutputStream.putArchiveEntry(entry);
+		  if (isSymbolicLink) {
+				archiveOutputStream.write(getRelativePathString(Files.readSymbolicLink(fileToArchive), directoryToArchive).getBytes(StandardCharsets.UTF_8));
+		  } else {
+				Files.copy(fileToArchive, archiveOutputStream);
 		  }
+	 }
+
+	 private static void putTarEntry (ArchiveOutputStream<TarArchiveEntry> archiveOutputStream, Path directoryToArchive, Path fileToArchive)
+		 throws IOException {
+		  boolean isSymbolicLink = Files.isSymbolicLink(fileToArchive);
+		  TarArchiveEntry entry;
+		  if (isSymbolicLink) {
+				entry = new TarArchiveEntry(getRelativePathString(fileToArchive, directoryToArchive), TarConstants.LF_SYMLINK);
+				entry.setLinkName(getRelativePathString(Files.readSymbolicLink(fileToArchive), directoryToArchive));
+		  } else {
+				entry = new TarArchiveEntry(fileToArchive.toFile(), getRelativePathString(fileToArchive, directoryToArchive));
+		  }
+		  entry.setMode(getUnixMode(fileToArchive));
+		  archiveOutputStream.putArchiveEntry(entry);
+		  if (!isSymbolicLink) {
+				Files.copy(fileToArchive, archiveOutputStream);
 		  }
 	 }
 
 	 private static int getUnixMode (Path file) throws IOException {
 		  PosixFileAttributeView fileAttributeView = Files.getFileAttributeView(file, PosixFileAttributeView.class, NOFOLLOW_LINKS);
 		  if (fileAttributeView == null) {
-				if (Files.isSymbolicLink(file)) {
-					 return DEFAULT_LINK_MODE;
-				} else if (Files.isDirectory(file)) {
-					 return DEFAULT_DIRECTORY_MODE;
-				}
-				return DEFAULT_FILE_MODE;
+				return Files.isSymbolicLink(file) ? DEFAULT_LINK_MODE : Files.isDirectory(file) ? DEFAULT_DIRECTORY_MODE : DEFAULT_FILE_MODE;
 		  }
-		  int mode = 0;
 		  Set<PosixFilePermission> permissions = fileAttributeView.readAttributes().permissions();
-		  if (permissions.contains(PosixFilePermission.OWNER_READ)) {
-				mode |= OWNER_READ_BIT_MASK;
+		  int mode = 0;
+		  for (PosixFilePermission permission : permissions) {
+				mode |= PERMISSION_BIT_MASKS.get(permission);
 		  }
-		  if (permissions.contains(PosixFilePermission.OWNER_WRITE)) {
-				mode |= OWNER_WRITE_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.OWNER_EXECUTE)) {
-				mode |= OWNER_EXECUTE_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.GROUP_READ)) {
-				mode |= GROUP_READ_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.GROUP_WRITE)) {
-				mode |= GROUP_WRITE_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.GROUP_EXECUTE)) {
-				mode |= GROUP_EXECUTE_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.OTHERS_READ)) {
-				mode |= OTHERS_READ_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.OTHERS_WRITE)) {
-				mode |= OTHERS_WRITE_BIT_MASK;
-		  }
-		  if (permissions.contains(PosixFilePermission.OTHERS_EXECUTE)) {
-				mode |= OTHERS_EXECUTE_BIT_MASK;
-		  }
-		  LOG.trace("Unix mode of file=" + file + ", mode=" + Integer.toOctalString(mode) + ", permissions=" + permissions);
+		  LOG.trace("Unix mode of file={}, mode={}, permissions={}", file, Integer.toOctalString(mode), permissions);
 		  return mode;
 	 }
 
@@ -515,8 +464,8 @@ import static org.apache.commons.compress.archivers.tar.TarArchiveOutputStream.L
 	  * @return the entry name ({@code path} relative to {@code rootDirectory} with backslashes replaced)
 	  */
 	 private static String getRelativePathString (Path path, Path rootDirectory) {
-		  String relativePathString = rootDirectory.relativize(path).toString().replaceAll("\\\\", "/");
-		  LOG.trace("Creating relative path from path=" + path + ", rootDirectory=" + rootDirectory + ", relativePathString=" + relativePathString);
+		  String relativePathString = rootDirectory.relativize(path).toString().replace('\\', '/');
+		  LOG.trace("Creating relative path from path={}, rootDirectory={}, relativePathString={}", path, rootDirectory, relativePathString);
 		  return relativePathString;
 	 }
 

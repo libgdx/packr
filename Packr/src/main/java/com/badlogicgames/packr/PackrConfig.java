@@ -23,10 +23,12 @@ import com.eclipsesource.json.JsonValue;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * The Packr configuration can be read from command line, read from a JSON config file, or created from Java code directly.
@@ -140,7 +142,7 @@ import java.util.List;
 
 	 private void readConfigJson (File configJson) throws IOException {
 
-		  JsonObject json = JsonObject.readFrom(new String(Files.readAllBytes(configJson.toPath()), StandardCharsets.UTF_8));
+		  JsonObject json = JsonObject.readFrom(Files.readString(configJson.toPath()));
 
 		  if (json.get("platform") != null) {
 				platform = Platform.byDesc(json.get("platform").asString());
@@ -167,15 +169,10 @@ import java.util.List;
 				mainClass = json.get("mainclass").asString();
 		  }
 		  if (json.get("vmargs") != null) {
-				List<String> vmArgs = toStringArray(json.get("vmargs").asArray());
-				this.vmArgs = new ArrayList<>();
-				for (String vmArg : vmArgs) {
-					 if (vmArg.startsWith("-")) {
-						  this.vmArgs.add(vmArg.substring(1));
-					 } else {
-						  this.vmArgs.add(vmArg);
-					 }
-				}
+				// Stored without one leading dash, like on the command line, and added back when writing the launcher configuration
+				vmArgs = new ArrayList<>(toStringArray(json.get("vmargs").asArray()).stream()
+					 .map(vmArg -> vmArg.startsWith("-") ? vmArg.substring(1) : vmArg)
+					 .toList());
 		  }
 		  if (json.get("minimizejre") != null) {
 				minimizeJre = json.get("minimizejre").asString();
@@ -210,14 +207,7 @@ import java.util.List;
 
 		  if (append != null) {
 				for (T item : append) {
-					 boolean duplicate = false;
-					 for (T cmp : list) {
-						  if (cmp.equals(item)) {
-								duplicate = true;
-								break;
-						  }
-					 }
-					 if (!duplicate) {
+					 if (!list.contains(item)) {
 						  list.add(item);
 					 }
 				}
@@ -226,20 +216,13 @@ import java.util.List;
 		  return list;
 	 }
 
+	 // Mutable lists, because command line values are appended to them
 	 private List<String> toStringArray (JsonArray array) {
-		  List<String> result = new ArrayList<>();
-		  for (JsonValue value : array) {
-				result.add(value.asString());
-		  }
-		  return result;
+		  return array.values().stream().map(JsonValue::asString).collect(Collectors.toCollection(ArrayList::new));
 	 }
 
 	 private List<File> toFileArray (JsonArray array) {
-		  List<File> result = new ArrayList<>();
-		  for (JsonValue value : array) {
-				result.add(new File(value.asString()));
-		  }
-		  return result;
+		  return array.values().stream().map(value -> new File(value.asString())).collect(Collectors.toCollection(ArrayList::new));
 	 }
 
 	 /**
@@ -251,6 +234,7 @@ import java.util.List;
 		  validate(executable, "executable name");
 		  validate(mainClass, "main class");
 		  validate(outDir, "output folder");
+		  validate(classpath, "class path");
 
 		  if (outDir.exists()) {
 				if (new File(".").equals(outDir)) {
@@ -287,7 +271,7 @@ import java.util.List;
 			* @return the platform of the computer running packr, or null if packr doesn't support it
 			*/
 		  static Platform current () {
-				String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+				String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
 				if (osName.startsWith("windows")) {
 					 return Windows64;
 				}
@@ -301,12 +285,10 @@ import java.util.List;
 		  }
 
 		  static Platform byDesc (String desc) throws IOException {
-				for (Platform value : values()) {
-					 if (value.desc.equalsIgnoreCase(desc)) {
-						  return value;
-					 }
-				}
-				throw new IOException("Invalid platform '" + desc + "'");
+				return Arrays.stream(values())
+					 .filter(value -> value.desc.equalsIgnoreCase(desc))
+					 .findFirst()
+					 .orElseThrow(() -> new IOException("Invalid platform '" + desc + "'"));
 		  }
 	 }
 

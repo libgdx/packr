@@ -15,6 +15,11 @@
 7. `minimizejre` with `soft` or `hard` now creates the JRE with jlink for Java 9+ JDKs, with the modules jdeps finds in the classpath.
    Before, these profiles only removed files from Java 8 layouts and had little effect on newer JDKs. Java 8 and custom profile files work as before.
 8. Added the `addModules` option for modules jdeps can't detect.
+9. Fixed extracting archives with entries like `../file`, which were written outside of the extraction directory ("Zip Slip").
+10. Fixed the launcher configuration file being invalid JSON when `jrePath`, the main class, classpath file names, or `vmArgs` contain
+    backslashes or quotes, e.g. Windows paths.
+11. Fixed a `NullPointerException` when using packr from code without setting `vmArgs` or `classpath`. A missing classpath is now
+    reported like the other required settings.
 
 # Release 4.0.0
 

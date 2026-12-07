@@ -264,7 +264,7 @@ final class PackrJlink {
 		  if (config.verbose) {
 				System.out.println("  # " + String.join(" ", command));
 		  }
-		  PackrFileUtils.chmodX(jlinkExecutable.toFile());
+		  PackrFileUtils.chmodX(jlinkExecutable);
 		  Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
 		  String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 		  int exitCode;

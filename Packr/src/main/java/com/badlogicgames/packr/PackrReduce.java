@@ -12,12 +12,10 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- *
  */
 
 package com.badlogicgames.packr;
 
-import com.eclipsesource.json.JsonArray;
 import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import org.apache.commons.compress.archivers.ArchiveException;
@@ -27,20 +25,24 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import static com.badlogicgames.packr.ArchiveUtils.ArchiveType.ZIP;
 
 /**
  * Functions to reduce package size for both classpath JARs, and the bundled JRE.
  */
-class PackrReduce {
+final class PackrReduce {
+
+	 private PackrReduce () {
+	 }
 
 	 /**
 	  * Tries to shrink the size of the JRE by deleting unused files and possibly removing items from the included jars of the JRE.
@@ -52,7 +54,7 @@ class PackrReduce {
 	  * @throws ArchiveException if an archive error occurs
 	  * @throws CompressorException if a compression error occurs
 	  */
-	 static void minimizeJre (File output, PackrConfig config) throws IOException, CompressorException, ArchiveException {
+	 static void minimizeJre (Path output, PackrConfig config) throws IOException, CompressorException, ArchiveException {
 		  if (config.minimizeJre == null) {
 				return;
 		  }
@@ -60,71 +62,60 @@ class PackrReduce {
 		  System.out.println("Minimizing JRE ...");
 
 		  JsonObject minimizeJson = readMinimizeProfile(config);
-		  if (minimizeJson != null) {
-				if (config.verbose) {
-					 System.out.println("  # Removing files and directories in profile '" + config.minimizeJre + "' ...");
+		  if (minimizeJson == null) {
+				return;
+		  }
+		  if (config.verbose) {
+				System.out.println("  # Removing files and directories in profile '" + config.minimizeJre + "' ...");
+		  }
+
+		  for (JsonValue reduce : minimizeJson.get("reduce").asArray()) {
+				String path = reduce.asObject().get("archive").asString();
+				Path file = output.resolve(path);
+
+				if (!Files.exists(file)) {
+					 if (config.verbose) {
+						  System.out.println("  # No file or directory '" + file + "' found, skipping");
+					 }
+					 continue;
 				}
 
-				JsonArray reduceArray = minimizeJson.get("reduce").asArray();
-				for (JsonValue reduce : reduceArray) {
-					 String path = reduce.asObject().get("archive").asString();
-					 File file = new File(output, path);
+				boolean needsUnpack = !Files.isDirectory(file);
+				Path fileNoExt = needsUnpack ? output.resolve(path.contains(".") ? path.substring(0, path.lastIndexOf('.')) : path) : file;
 
-					 if (!file.exists()) {
-						  if (config.verbose) {
-								System.out.println("  # No file or directory '" + file.getPath() + "' found, skipping");
-						  }
-						  continue;
+				if (needsUnpack) {
+					 if (config.verbose) {
+						  System.out.println("  # Unpacking '" + file + "' ...");
 					 }
+					 ArchiveUtils.extractArchive(file, fileNoExt);
+				}
 
-					 boolean needsUnpack = !file.isDirectory();
-
-					 File fileNoExt = needsUnpack ? new File(output, path.contains(".") ? path.substring(0, path.lastIndexOf('.')) : path) : file;
-
-					 if (needsUnpack) {
-						  if (config.verbose) {
-								System.out.println("  # Unpacking '" + file.getPath() + "' ...");
-						  }
-						  ArchiveUtils.extractArchive(file.toPath(), fileNoExt.toPath());
-					 }
-
-					 JsonArray removeArray = reduce.asObject().get("paths").asArray();
-					 for (JsonValue remove : removeArray) {
-						  File removeFile = new File(fileNoExt, remove.asString());
-						  if (removeFile.exists()) {
-								if (removeFile.isDirectory()) {
-									 PackrFileUtils.deleteDirectory(removeFile);
-								} else {
-									 Files.deleteIfExists(removeFile.toPath());
-								}
-						  } else {
-								if (config.verbose) {
-									 System.out.println("  # No file or directory '" + removeFile.getPath() + "' found");
-								}
-						  }
-					 }
-
-					 if (needsUnpack) {
-						  if (config.verbose) {
-								System.out.println("  # Repacking '" + file.getPath() + "' ...");
-						  }
-
-						  createZipFileFromDirectory(config, file, fileNoExt);
+				for (JsonValue remove : reduce.asObject().get("paths").asArray()) {
+					 Path removeFile = fileNoExt.resolve(remove.asString());
+					 if (Files.isDirectory(removeFile)) {
+						  PackrFileUtils.deleteDirectory(removeFile);
+					 } else if (Files.exists(removeFile)) {
+						  Files.deleteIfExists(removeFile);
+					 } else if (config.verbose) {
+						  System.out.println("  # No file or directory '" + removeFile + "' found");
 					 }
 				}
 
-				JsonArray removeArray = minimizeJson.get("remove").asArray();
-				for (JsonValue remove : removeArray) {
-					 String platform = remove.asObject().get("platform").asString();
-
-					 if (!matchPlatformString(platform, config)) {
-						  continue;
+				if (needsUnpack) {
+					 if (config.verbose) {
+						  System.out.println("  # Repacking '" + file + "' ...");
 					 }
+					 createZipFileFromDirectory(config, file, fileNoExt);
+				}
+		  }
 
-					 JsonArray removeFilesArray = remove.asObject().get("paths").asArray();
-					 for (JsonValue removeFile : removeFilesArray) {
-						  removeFileWildcard(output, removeFile.asString(), config);
-					 }
+		  for (JsonValue remove : minimizeJson.get("remove").asArray()) {
+				String platform = remove.asObject().get("platform").asString();
+				if (!matchPlatformString(platform, config)) {
+					 continue;
+				}
+				for (JsonValue removeFile : remove.asObject().get("paths").asArray()) {
+					 removeFileWildcard(output, removeFile.asString(), config);
 				}
 		  }
 	 }
@@ -140,18 +131,16 @@ class PackrReduce {
 	  * @throws IOException if an IO error occurs
 	  * @throws ArchiveException if an archive error occurs
 	  */
-	 private static void createZipFileFromDirectory (PackrConfig config, File zipFileOutput, File directoryToZipAndThenDelete)
+	 private static void createZipFileFromDirectory (PackrConfig config, Path zipFileOutput, Path directoryToZipAndThenDelete)
 		 throws IOException, ArchiveException {
-		  long beforeLen = zipFileOutput.length();
-		  Files.deleteIfExists(zipFileOutput.toPath());
+		  long beforeLength = Files.exists(zipFileOutput) ? Files.size(zipFileOutput) : 0;
+		  Files.deleteIfExists(zipFileOutput);
 
-		  ArchiveUtils.createArchive(ZIP, directoryToZipAndThenDelete.toPath(), zipFileOutput.toPath());
+		  ArchiveUtils.createArchive(ZIP, directoryToZipAndThenDelete, zipFileOutput);
 		  PackrFileUtils.deleteDirectory(directoryToZipAndThenDelete);
 
-		  long afterLen = zipFileOutput.length();
-
 		  if (config.verbose) {
-				System.out.println("  # " + beforeLen / 1024 + " kb -> " + afterLen / 1024 + " kb");
+				System.out.println("  # " + beforeLength / 1024 + " kb -> " + Files.size(zipFileOutput) / 1024 + " kb");
 		  }
 	 }
 
@@ -161,41 +150,44 @@ class PackrReduce {
 	  * @param platform the platform to check against {@code config}
 	  * @param config check if the platform is in this config
 	  *
-	  * @return true if {@code platform} is the same as specified in {@code config}
+	  * @return true if {@code platform} is "*" or part of the config's platform, e.g. "windows" for "windows64"
 	  */
 	 private static boolean matchPlatformString (String platform, PackrConfig config) {
 		  return "*".equals(platform) || config.platform.desc.contains(platform);
 	 }
 
 	 /**
-	  * Deletes the path named {@code removeFileWildcard} int directory {@code output}, or if {@code removeFileWildcard} contains a *, it looks for paths in
-	  * {@code output} that start and end with those parts of {@code removeWildcard}.
+	  * Deletes the path named {@code removeFileWildcard} in directory {@code output}, or if {@code removeFileWildcard} contains a *, it deletes the paths in
+	  * the directory before the * that end with the part after it.
 	  *
 	  * @param output the directory to look for {@code removeFileWildcard} named paths in and delete them
-	  * @param removeFileWildcard either the exact name of a sub-path in {@code output} to delete, or paths that match the parts of a single wildcard pattern
+	  * @param removeFileWildcard either the exact name of a sub-path in {@code output} to delete, or a pattern like "jre/bin/*.exe"
 	  * @param config the packr config
 	  *
 	  * @throws IOException if an IO error occurs
 	  */
-	 private static void removeFileWildcard (File output, String removeFileWildcard, PackrConfig config) throws IOException {
-		  if (removeFileWildcard.contains("*")) {
-				String removePath = removeFileWildcard.substring(0, removeFileWildcard.indexOf('*') - 1);
-				String removeSuffix = removeFileWildcard.substring(removeFileWildcard.indexOf('*') + 1);
+	 private static void removeFileWildcard (Path output, String removeFileWildcard, PackrConfig config) throws IOException {
+		  int wildcardIndex = removeFileWildcard.indexOf('*');
+		  if (wildcardIndex < 0) {
+				removeFile(output.resolve(removeFileWildcard), config);
+				return;
+		  }
 
-				File[] files = new File(output, removePath).listFiles();
-				if (files != null) {
-					 for (File file : files) {
-						  if (removeSuffix.isEmpty() || file.getName().endsWith(removeSuffix)) {
-								removeFile(file, config);
-						  }
-					 }
-				} else {
-					 if (config.verbose) {
-						  System.out.println("  # No matching files found in '" + removeFileWildcard + "'");
-					 }
+		  // "jre/bin/*.exe" is the directory "jre/bin" and the suffix ".exe"
+		  Path directory = output.resolve(removeFileWildcard.substring(0, wildcardIndex - 1));
+		  String suffix = removeFileWildcard.substring(wildcardIndex + 1);
+		  if (!Files.isDirectory(directory)) {
+				if (config.verbose) {
+					 System.out.println("  # No matching files found in '" + removeFileWildcard + "'");
 				}
-		  } else {
-				removeFile(new File(output, removeFileWildcard), config);
+				return;
+		  }
+		  List<Path> matchingFiles;
+		  try (Stream<Path> files = Files.list(directory)) {
+				matchingFiles = files.filter(file -> suffix.isEmpty() || file.getFileName().toString().endsWith(suffix)).toList();
+		  }
+		  for (Path file : matchingFiles) {
+				removeFile(file, config);
 		  }
 	 }
 
@@ -207,51 +199,66 @@ class PackrReduce {
 	  *
 	  * @throws IOException if an IO error occurs
 	  */
-	 private static void removeFile (File file, PackrConfig config) throws IOException {
-		  if (!file.exists()) {
+	 private static void removeFile (Path file, PackrConfig config) throws IOException {
+		  if (!Files.exists(file)) {
 				if (config.verbose) {
-					 System.out.println("  # No file or directory '" + file.getPath() + "' found");
+					 System.out.println("  # No file or directory '" + file + "' found");
 				}
 				return;
 		  }
 
 		  if (config.verbose) {
-				System.out.println("  # Removing '" + file.getPath() + "'");
+				System.out.println("  # Removing '" + file + "'");
 		  }
 
-		  if (file.isDirectory()) {
+		  if (Files.isDirectory(file)) {
 				PackrFileUtils.deleteDirectory(file);
 		  } else {
-				Files.deleteIfExists(file.toPath());
+				Files.deleteIfExists(file);
 		  }
 	 }
 
 	 /**
-	  * Loads the minimize configuration from {@link PackrConfig#minimizeJre} in {@code config}.
+	  * Loads the minimize configuration from {@link PackrConfig#minimizeJre} in {@code config}: either a file path, or the name of a profile that comes with
+	  * packr.
 	  *
 	  * @param config the config to find the minimize configuration for and load
 	  *
-	  * @return the minimize config in JSON format
+	  * @return the minimize config in JSON format, or null if it doesn't exist
 	  *
 	  * @throws IOException if an IO error occurs
 	  */
 	 private static JsonObject readMinimizeProfile (PackrConfig config) throws IOException {
 		  JsonObject json = null;
 
-		  if (new File(config.minimizeJre).exists()) {
-				json = JsonObject.readFrom(new String(Files.readAllBytes(Paths.get(config.minimizeJre)), StandardCharsets.UTF_8));
+		  Path profileFile = Path.of(config.minimizeJre);
+		  if (Files.exists(profileFile)) {
+				json = JsonObject.readFrom(Files.readString(profileFile));
 		  } else {
-				InputStream in = Packr.class.getResourceAsStream("/minimize/" + config.minimizeJre);
-				if (in != null) {
-					 json = JsonObject.readFrom(new InputStreamReader(in));
+				try (InputStream in = Packr.class.getResourceAsStream("/minimize/" + config.minimizeJre)) {
+					 if (in != null) {
+						  try (Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+								json = JsonObject.readFrom(reader);
+						  }
+					 }
 				}
 		  }
 
 		  if (json == null && config.verbose) {
 				System.out.println("  # No minimize profile '" + config.minimizeJre + "' found");
 		  }
-
 		  return json;
+	 }
+
+	 /**
+	  * Native library file extensions of each platform. Their ".git" and ".sha1" companion files are removed together with them.
+	  */
+	 private static List<String> nativeLibraryExtensions (PackrConfig.Platform platform) {
+		  return switch (platform) {
+				case Windows64 -> List.of(".dll");
+				case Linux64 -> List.of(".so");
+				case MacOS -> List.of(".dylib");
+		  };
 	 }
 
 	 /**
@@ -272,112 +279,67 @@ class PackrReduce {
 		  }
 
 		  boolean extractLibs = config.platformLibsOutDir != null;
-		  File libsOutputDir = null;
+		  Path libsOutputDir = null;
 		  if (extractLibs) {
-				libsOutputDir = new File(output.executableFolder, config.platformLibsOutDir.getPath());
-				Files.createDirectories(libsOutputDir.toPath());
+				// Kept as File so that an absolute --libs path is appended to the output folder, as packr always did
+				libsOutputDir = new File(output.executableFolder().toFile(), config.platformLibsOutDir.getPath()).toPath();
+				Files.createDirectories(libsOutputDir);
 		  }
 
 		  System.out.println("Removing foreign platform libs ...");
 
-		  Set<String> extensions = new HashSet<>();
-		  String libExtension;
-
-		  switch (config.platform) {
-		  case Windows64:
-				extensions.add(".dylib");
-				extensions.add(".dylib.git");
-				extensions.add(".dylib.sha1");
-				extensions.add(".so");
-				extensions.add(".so.git");
-				extensions.add(".so.sha1");
-				libExtension = ".dll";
-				break;
-		  case Linux64:
-				extensions.add(".dll");
-				extensions.add(".dll.git");
-				extensions.add(".dll.sha1");
-				extensions.add(".dylib");
-				extensions.add(".dylib.git");
-				extensions.add(".dylib.sha1");
-				libExtension = ".so";
-				break;
-		  case MacOS:
-				extensions.add(".dll");
-				extensions.add(".dll.git");
-				extensions.add(".dll.sha1");
-				extensions.add(".so");
-				extensions.add(".so.git");
-				extensions.add(".so.sha1");
-				libExtension = ".dylib";
-				break;
-		  default:
-				throw new IllegalStateException();
-		  }
+		  // The libraries of the other platforms, e.g. .dll and .dylib on Linux, and their .git and .sha1 files
+		  String libExtension = nativeLibraryExtensions(config.platform).get(0);
+		  List<String> extensionsToRemove = Stream.of(PackrConfig.Platform.values())
+			  .filter(platform -> platform != config.platform)
+			  .flatMap(platform -> nativeLibraryExtensions(platform).stream())
+			  .flatMap(extension -> Stream.of(extension, extension + ".git", extension + ".sha1"))
+			  .toList();
 
 		  // let's remove any shared libs not used on the platform, e.g. libGDX/LWJGL natives
 		  for (String classpath : config.removePlatformLibs) {
-				File jar = new File(output.resourcesFolder, new File(classpath).getName());
-				File jarDir = new File(output.resourcesFolder, jar.getName() + ".tmp");
+				Path jar = output.resourcesFolder().resolve(Path.of(classpath).getFileName());
+				boolean isDirectory = Files.isDirectory(jar);
+				Path jarDir = isDirectory ? jar : output.resourcesFolder().resolve(jar.getFileName() + ".tmp");
 
 				if (config.verbose) {
-					 if (jar.isDirectory()) {
-						  System.out.println("  # JAR '" + jar.getName() + "' is a directory");
-					 } else {
-						  System.out.println("  # Unpacking '" + jar.getName() + "' ...");
+					 System.out.println(isDirectory ? "  # JAR '" + jar.getFileName() + "' is a directory" : "  # Unpacking '" + jar.getFileName() + "' ...");
+				}
+				if (!isDirectory) {
+					 ArchiveUtils.extractArchive(jar, jarDir);
+				}
+
+				List<Path> files;
+				try (Stream<Path> fileStream = Files.list(jarDir)) {
+					 files = fileStream.toList();
+				}
+				for (Path file : files) {
+					 String filename = file.getFileName().toString();
+					 if (removePlatformLibsFileFilter.test(file.toFile())) {
+						  if (config.verbose) {
+								System.out.println("  # Removing '" + file + "' (filtered)");
+						  }
+						  Files.deleteIfExists(file);
+					 } else if (extensionsToRemove.stream().anyMatch(filename::endsWith)) {
+						  if (config.verbose) {
+								System.out.println("  # Removing '" + file + "'");
+						  }
+						  Files.deleteIfExists(file);
+					 } else if (extractLibs && filename.endsWith(libExtension)) {
+						  if (config.verbose) {
+								System.out.println("  # Extracting '" + file + "'");
+						  }
+						  Files.copy(file, libsOutputDir.resolve(filename), StandardCopyOption.COPY_ATTRIBUTES);
+						  Files.deleteIfExists(file);
 					 }
 				}
 
-				if (!jar.isDirectory()) {
-					 ArchiveUtils.extractArchive(jar.toPath(), jarDir.toPath());
-				} else {
-					 jarDir = jar; // run in-place for directories
-				}
-
-				File[] files = jarDir.listFiles();
-				if (files != null) {
-					 for (File file : files) {
-						  boolean removed = false;
-						  if (removePlatformLibsFileFilter.test(file)) {
-								if (config.verbose) {
-									 System.out.println("  # Removing '" + file.getPath() + "' (filtered)");
-								}
-								Files.deleteIfExists(file.toPath());
-								removed = true;
-						  }
-						  if (!removed) {
-								for (String extension : extensions) {
-									 if (file.getName().endsWith(extension)) {
-										  if (config.verbose) {
-												System.out.println("  # Removing '" + file.getPath() + "'");
-										  }
-										  Files.deleteIfExists(file.toPath());
-										  removed = true;
-										  break;
-									 }
-								}
-						  }
-						  if (!removed && extractLibs) {
-								if (file.getName().endsWith(libExtension)) {
-									 if (config.verbose) {
-										  System.out.println("  # Extracting '" + file.getPath() + "'");
-									 }
-									 File target = new File(libsOutputDir, file.getName());
-									 Files.copy(file.toPath(), target.toPath(), StandardCopyOption.COPY_ATTRIBUTES);
-									 Files.deleteIfExists(file.toPath());
-								}
-						  }
-					 }
-				}
-
-				if (!jar.isDirectory()) {
+				if (!isDirectory) {
 					 if (config.verbose) {
-						  System.out.println("  # Repacking '" + jar.getName() + "' ...");
+						  System.out.println("  # Repacking '" + jar.getFileName() + "' ...");
 					 }
-
 					 createZipFileFromDirectory(config, jar, jarDir);
 				}
 		  }
 	 }
-
 }

@@ -63,6 +63,11 @@ java {
    }
 }
 
+// Keep the code free of compiler warnings, e.g. deprecated APIs, raw types and unchecked operations
+tasks.named<JavaCompile>(JavaPlugin.COMPILE_JAVA_TASK_NAME) {
+   options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+}
+
 /**
  * The configuration for depending on the Packr Launcher executables
  */

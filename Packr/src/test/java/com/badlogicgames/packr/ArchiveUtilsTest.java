@@ -21,6 +21,10 @@ import org.apache.commons.compress.archivers.ArchiveEntry;
 import org.apache.commons.compress.archivers.ArchiveException;
 import org.apache.commons.compress.archivers.ArchiveOutputStream;
 import org.apache.commons.compress.archivers.ArchiveStreamFactory;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.compressors.CompressorException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,6 +58,8 @@ import static java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE;
 import static java.nio.file.attribute.PosixFilePermission.OWNER_READ;
 import static java.nio.file.attribute.PosixFilePermission.OWNER_WRITE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -286,5 +292,46 @@ class ArchiveUtilsTest {
 		  Set<PosixFilePermission> permissionSet = new LinkedHashSet<>(Arrays.asList(permissions));
 		  assertEquals(permissionSet, fileAttributeView.readAttributes().permissions(),
 			  "Permissions for path=" + path + ", don't match expected.");
+	 }
+
+	 /**
+	  * An entry like "../evil.txt" must not be written outside of the extraction directory ("Zip Slip").
+	  */
+	 @Test public void zipEntryOutsideOfExtractionDirectoryIsRefused (@TempDir Path tempDir) throws IOException {
+		  Path archive = tempDir.resolve("evil.zip");
+		  byte[] content = "evil".getBytes(StandardCharsets.UTF_8);
+		  try (ZipArchiveOutputStream zipOutputStream = new ZipArchiveOutputStream(Files.newOutputStream(archive))) {
+				zipOutputStream.putArchiveEntry(new ZipArchiveEntry("../evil.txt"));
+				zipOutputStream.write(content);
+				zipOutputStream.closeArchiveEntry();
+		  }
+
+		  assertRefusesEntryOutsideOfExtractionDirectory(tempDir, archive);
+	 }
+
+	 /**
+	  * An entry like "../evil.txt" must not be written outside of the extraction directory ("Zip Slip").
+	  */
+	 @Test public void tarEntryOutsideOfExtractionDirectoryIsRefused (@TempDir Path tempDir) throws IOException {
+		  Path archive = tempDir.resolve("evil.tar");
+		  byte[] content = "evil".getBytes(StandardCharsets.UTF_8);
+		  try (TarArchiveOutputStream tarOutputStream = new TarArchiveOutputStream(Files.newOutputStream(archive))) {
+				TarArchiveEntry entry = new TarArchiveEntry("../evil.txt");
+				entry.setSize(content.length);
+				tarOutputStream.putArchiveEntry(entry);
+				tarOutputStream.write(content);
+				tarOutputStream.closeArchiveEntry();
+		  }
+
+		  assertRefusesEntryOutsideOfExtractionDirectory(tempDir, archive);
+	 }
+
+	 private static void assertRefusesEntryOutsideOfExtractionDirectory (Path tempDir, Path archive) {
+		  Path extractionDirectory = tempDir.resolve("extracted");
+
+		  IOException exception = assertThrows(IOException.class, () -> ArchiveUtils.extractArchive(archive, extractionDirectory));
+
+		  assertTrue(exception.getMessage().contains("outside of"), exception.getMessage());
+		  assertFalse(Files.exists(tempDir.resolve("evil.txt")), "the entry was written outside of the extraction directory");
 	 }
 }

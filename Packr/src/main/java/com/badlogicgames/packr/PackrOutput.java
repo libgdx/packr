@@ -17,19 +17,14 @@
 
 package com.badlogicgames.packr;
 
-import java.io.File;
+import java.nio.file.Path;
 
 /**
- * Data structure to describe output folders.
+ * Describes the output folders of a bundle.
+ *
+ * @param executableFolder the folder for the launcher executable
+ * @param resourcesFolder the folder for the classpath, the JRE, the launcher configuration and resources. On macOS it's Contents/Resources in the app
+ * 	bundle, on other platforms it's the same as {@code executableFolder}.
  */
-class PackrOutput {
-
-	 final File executableFolder;
-	 final File resourcesFolder;
-
-	 PackrOutput (File executableFolder, File resourcesFolder) {
-		  this.executableFolder = executableFolder;
-		  this.resourcesFolder = resourcesFolder;
-	 }
-
+record PackrOutput(Path executableFolder, Path resourcesFolder) {
 }
