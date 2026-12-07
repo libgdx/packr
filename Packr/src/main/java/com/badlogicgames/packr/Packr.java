@@ -80,7 +80,7 @@ public class Packr {
 					 System.err.println(failure.getMessage());
 				}
 				System.exit(-1);
-		  } catch (IOException | CompressorException | ArchiveException exception) {
+		  } catch (IOException exception) { // includes CompressorException and ArchiveException
 				exception.printStackTrace();
 				System.exit(-1);
 		  }

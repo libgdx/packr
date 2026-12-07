@@ -1,6 +1,9 @@
 # Unreleased 4.0.1
 
 1. Fixed null pointer exception when not specifying `--jrePath` on the command line or in the JSON configuration file.
+2. Packr now requires Java 21 or newer to run. Bundled JREs can still be Java 8 or newer.
+3. Upgraded the build to Gradle 9.9.3, and the dependencies to commons-compress 1.28.0, SLF4J 2.0.20 and Log4j 2.26.1.
+   The previous Log4j 2.13.1 was affected by the Log4Shell vulnerability (CVE-2021-44228).
 
 # Release 4.0.0
 

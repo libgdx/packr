@@ -19,5 +19,5 @@ plugins {
 }
 
 repositories {
-   jcenter()
+   mavenCentral()
 }

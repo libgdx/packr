@@ -15,6 +15,18 @@
  *
  */
 
+pluginManagement {
+   repositories {
+      gradlePluginPortal()
+      mavenCentral()
+   }
+}
+
+plugins {
+   // Lets Gradle download the JDK toolchains requested by the build when they aren't installed locally
+   id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
 rootProject.name = "packr"
 
 include("Packr")
@@ -27,11 +39,3 @@ include("PackrAllTestApp")
 project(":PackrAllTestApp").buildFileName = "packrAllTestApp.gradle.kts"
 include("TestAppJreDist")
 project(":TestAppJreDist").buildFileName = "testAppJreDist.gradle.kts"
-
-pluginManagement {
-   repositories {
-      gradlePluginPortal()
-      mavenCentral()
-      maven(uri("https://oss.sonatype.org/content/repositories/snapshots/"))
-   }
-}

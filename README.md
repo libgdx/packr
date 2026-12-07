@@ -15,6 +15,8 @@ Resource artifacts are available at [Maven Central](https://mvnrepository.com/ar
 # Usage
 You point packr at your JAR file(s) containing your code and assets, some configuration parameters, and a URL or local file location to a JDK build for your target platform.
 
+Running packr itself requires Java 21 or newer. The JRE you bundle with your app can still be any supported version, including Java 8.
+
 Invoking packr from the command line may look like the following. For a more complete example look at the [PackrAllTestApp/packrAllTestApp.gradle.kts](./PackrAllTestApp/packrAllTestApp.gradle.kts):
 
 ```bash
@@ -287,7 +289,7 @@ If you want to modify the code invoke Gradle.
 This will create a `packr-VERSION-all.jar` file in `Packr/build/libs` directory, you may invoke as described in the Usage section above.
 
 ## Gradle project structure
-The Gradle build is set up as a multi-project build. In order to fully build the multi-project you must have a compatible JRE (Java 8+) and [C/C++ build tools that the Gradle build can find](https://docs.gradle.org/current/userguide/building_cpp_projects.html#sec:cpp_supported_tool_chain).
+The Gradle build is set up as a multi-project build. In order to fully build the multi-project you must have a JDK 21 or newer to run Gradle and [C/C++ build tools that the Gradle build can find](https://docs.gradle.org/current/userguide/building_cpp_projects.html#sec:cpp_supported_tool_chain).
  
 ### DrOpt Gradle sub-project
 This is a downloaded and unzipped <https://github.com/jamesderlin/dropt/releases> version 1.1.1 source code with a Gradle script used to build it for consumption by the PackrLauncher Gradle project. The DrOpt source required a few modifications to get it compiling, namely some explicit casting in the C code.

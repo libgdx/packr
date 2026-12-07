@@ -31,7 +31,7 @@ plugins {
 }
 
 repositories {
-   jcenter()
+   mavenCentral()
 }
 
 /**
@@ -118,8 +118,7 @@ library {
          }
 
          if (targetPlatform.targetMachine.operatingSystemFamily.isLinux) {
-            binaryCompileTask.includes(file("/usr/lib/jvm/java-8-openjdk-amd64/include/"))
-            binaryCompileTask.includes(file("/usr/lib/jvm/java-8-openjdk-amd64/include/linux/"))
+            binaryCompileTask.includes(file("$javaHomePathString/include/linux"))
          }
 
          // compiler osx

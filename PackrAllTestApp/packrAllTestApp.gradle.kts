@@ -20,7 +20,7 @@ import org.apache.tools.ant.taskdefs.condition.Os.FAMILY_MAC
 import org.apache.tools.ant.taskdefs.condition.Os.FAMILY_UNIX
 import org.apache.tools.ant.taskdefs.condition.Os.FAMILY_WINDOWS
 import org.apache.tools.ant.taskdefs.condition.Os.isFamily
-import org.gradle.internal.jvm.Jvm
+import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -30,6 +30,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.inject.Inject
 
 group = rootProject.group
 version = rootProject.version
@@ -38,12 +39,15 @@ plugins {
    application
 }
 
+/**
+ * Gives build script code access to [ExecOperations], replacing `Project.exec`, which Gradle 9 removed.
+ */
+abstract class ExecOperationsHolder @Inject constructor(val execOperations: ExecOperations)
+
+val execOperations: ExecOperations = objects.newInstance<ExecOperationsHolder>().execOperations
+
 repositories {
    mavenCentral()
-   jcenter()
-   maven {
-      url = uri("https://oss.sonatype.org/content/repositories/snapshots/")
-   }
    gitHubRepositoryForPackr(project)
 
    for (repositoryIndex in 0..10) {
@@ -65,13 +69,19 @@ repositories {
 
 buildscript {
    dependencies {
-      classpath("com.google.guava:guava:29.0-jre")
+      classpath("com.google.guava:guava:33.8.0-jre")
    }
 }
 
 java {
-   sourceCompatibility = JavaVersion.VERSION_1_8
-   targetCompatibility = JavaVersion.VERSION_1_8
+   toolchain {
+      languageVersion = JavaLanguageVersion.of(21)
+   }
+}
+
+// The test app runs inside every bundled JRE, including Java 8, so its bytecode must stay at Java 8
+tasks.named<JavaCompile>(JavaPlugin.COMPILE_JAVA_TASK_NAME) {
+   options.release = 8
 }
 
 /**
@@ -84,13 +94,10 @@ val jdksAndJresFromJreDist: NamedDomainObjectProvider<Configuration> = configura
  */
 val packrAllArchive: NamedDomainObjectProvider<Configuration> = configurations.register("packrAllArchive")
 dependencies {
-   // test
-   testImplementation("org.junit.jupiter:junit-jupiter:5.6.2")
-
    // logging
-   val log4jVersion = "2.13.1"
-   implementation("org.slf4j:slf4j-api:1.7.30")
-   runtimeOnly("org.apache.logging.log4j:log4j-slf4j-impl:$log4jVersion")
+   val log4jVersion = "2.26.1"
+   implementation("org.slf4j:slf4j-api:2.0.20")
+   runtimeOnly("org.apache.logging.log4j:log4j-slf4j2-impl:$log4jVersion")
    runtimeOnly("org.apache.logging.log4j:log4j-core:$log4jVersion")
 
    add(packrAllArchive.name, project(":Packr", "packrAll"))
@@ -106,7 +113,7 @@ application {
  * Creates the Jar for this application
  */
 val jarTask: TaskProvider<Jar> = tasks.named<Jar>(JavaPlugin.JAR_TASK_NAME) {
-   @Suppress("UnstableApiUsage") manifest {
+   manifest {
       attributes["Main-Class"] = application.mainClass.get()
    }
 }
@@ -124,7 +131,7 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
    dependsOn(packrAllArchive)
    dependsOn(jdksAndJresFromJreDist)
 
-   val outputDirectoryPath = buildDir.toPath().resolve("testApp")
+   val outputDirectoryPath = layout.buildDirectory.get().asFile.toPath().resolve("testApp")
    outputs.dir(outputDirectoryPath.toFile())
 
    inputs.files(configurations[JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME])
@@ -142,14 +149,15 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
       jdksAndJresFromJreDist.get().resolve().parallelStream().forEach {
          val path = it.toPath()
          if (Files.isSameFile(jdkArchiveDirectory, path)) return@forEach
-         val pathnameLowerCase = path.fileName.toString().toLowerCase()
+         val pathnameLowerCase = path.fileName.toString().lowercase()
          if (!(pathnameLowerCase.endsWith(".zip") || pathnameLowerCase.endsWith(".gz")) || !pathnameLowerCase.contains("jdk")) {
             logger.info("Skipping path=$path in jdksAndJresFromJreDist")
             return@forEach
          }
          jvmArchivesToRunPackrOn.add(path)
       }
-      jvmArchivesToRunPackrOn.parallelStream().forEach { path ->
+      // Sequential because Gradle's ExecOperations can't be called from non-Gradle threads such as a parallel stream's
+      jvmArchivesToRunPackrOn.forEach { path ->
          logger.info("Running packr against $path")
          val fileNameNoExtension = path.fileName.toString().substring(0, path.fileName.toString().indexOf('.'))
          // Add the Ä to test unicode paths
@@ -166,7 +174,7 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
             Files.walkFileTree(packrOutputDirectory, object : SimpleFileVisitor<Path>() {
                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                   if (file.fileName.toString() == "java") {
-                     exec {
+                     execOperations.exec {
                         executable = "chmod"
                         args("+x")
                         args(file.toAbsolutePath().toString())
@@ -182,7 +190,7 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
             logger.info("Executing packr in ${packrOutputDirectory.toAbsolutePath()}")
             val standardOutputCapture = ByteArrayOutputStream()
             val errorOutputCapture = ByteArrayOutputStream()
-            val execResult = exec {
+            val execResult = execOperations.exec {
                workingDir = packrOutputDirectory.toFile()
                environment("PATH", "")
                environment("LD_LIBRARY_PATH", "")
@@ -219,7 +227,7 @@ val createTestDirectory: TaskProvider<Task> = tasks.register("createTestDirector
             if (!outputAsString.contains("Testing uncaught exception handler.")) {
                throw GradleException("Packr bundle in $packrOutputDirectory didn't throw \"Testing uncaught exception handler.\"")
             }
-            if (fileNameNoExtension.toLowerCase()
+            if (fileNameNoExtension.lowercase()
                    .contains("jdk14") && !outputAsString.contains("Using The Z Garbage Collector")) {
                throw GradleException("Packr bundle in $packrOutputDirectory didn't execute using the Z garbage collector")
             }
@@ -251,9 +259,11 @@ val jdkArchiveDirectory: Path = if (jdkArchiveProperty == null) {
 }
 
 /**
- * The path to JAVA_HOME
+ * The Java 21 launcher used to run the Packr jar
  */
-val javaHomePath: String = Jvm.current().javaHome.absolutePath
+val packrJavaLauncher: Provider<JavaLauncher> = javaToolchains.launcherFor {
+   languageVersion = JavaLanguageVersion.of(21)
+}
 
 /**
  *  Run libGdx Packr which creates minimized JREs and platform specific executables for running PackrAllTestApp.
@@ -262,9 +272,9 @@ val javaHomePath: String = Jvm.current().javaHome.absolutePath
  *
  */
 fun createPackrContent(jdkPath: Path, osFamily: String, destination: Path) {
-   delete(destination.toFile())
-   exec {
-      executable = "$javaHomePath/bin/java"
+   project.delete(destination.toFile())
+   execOperations.exec {
+      executable = packrJavaLauncher.get().executablePath.asFile.absolutePath
 
       args("-jar")
       args(packrAllArchive.get().resolve().first().absolutePath)
@@ -316,7 +326,7 @@ fun createPackrContent(jdkPath: Path, osFamily: String, destination: Path) {
       args("Djava.awt.headless=true")
       args("--vmargs")
       args("XstartOnFirstThread")
-      if (jdkPath.fileName.toString().toLowerCase().contains("jdk14")) {
+      if (jdkPath.fileName.toString().lowercase().contains("jdk14")) {
          args("--useZgcIfSupportedOs")
          args("--vmargs")
          args("Xlog:gc")

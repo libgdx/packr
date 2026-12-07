@@ -25,6 +25,6 @@ plugins {
 }
 
 tasks.named<Wrapper>("wrapper") {
-   gradleVersion = "6.8.3"
-   distributionType = Wrapper.DistributionType.ALL
+   gradleVersion = "9.9.3"
+   distributionType = Wrapper.DistributionType.BIN
 }
